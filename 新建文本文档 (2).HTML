@@ -1,0 +1,1018 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>产品数据管理小程序</title>
+    <!-- 仅保留必要依赖 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    
+    <!-- 精简Tailwind配置 -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#165DFF',
+                        success: '#00B42A',
+                        warning: '#FF7D00',
+                        danger: '#F53F3F'
+                    }
+                }
+            }
+        }
+    </script>
+    
+    <!-- 精简样式 -->
+    <style type="text/tailwindcss">
+        @layer utilities {
+            .tab-active { @apply border-b-2 border-primary text-primary font-medium; }
+            .input-tab-active { @apply bg-primary text-white; }
+            .table-input { @apply w-full h-full px-2 py-1 border-none focus:outline-none focus:ring-1 focus:ring-primary bg-transparent text-center; }
+            .btn-primary { @apply bg-primary text-white px-4 py-2 rounded-md hover:bg-primary/90 transition-all; }
+            .btn-secondary { @apply bg-white text-primary border border-primary px-4 py-2 rounded-md hover:bg-primary/5 transition-all; }
+            .card { @apply bg-white rounded-lg shadow-md p-6; }
+        }
+    </style>
+</head>
+<body class="bg-gray-50 min-h-screen font-sans">
+    <!-- 头部（精简） -->
+    <header class="bg-white shadow-sm sticky top-0 z-10">
+        <div class="container mx-auto px-4 py-4 flex justify-between items-center">
+            <h1 class="text-xl font-bold text-gray-800 flex items-center">
+                <i class="fa fa-bar-chart mr-3 text-primary"></i>产品数据管理
+            </h1>
+            <span id="current-date" class="text-sm text-gray-500"></span>
+        </div>
+    </header>
+
+    <!-- 主内容区 -->
+    <main class="container mx-auto px-4 py-8">
+        <!-- 标签页（修复点击） -->
+        <div class="flex border-b border-gray-200 mb-8">
+            <button id="tab-input" class="tab-active px-6 py-3 text-lg" onclick="switchTab('input')">
+                <i class="fa fa-pencil mr-2"></i>数据填写
+            </button>
+            <button id="tab-chart" class="text-gray-500 px-6 py-3 text-lg" onclick="switchTab('chart')">
+                <i class="fa fa-line-chart mr-2"></i>趋势查看
+            </button>
+        </div>
+
+        <!-- 1. 数据填写板块（核心重构：列=日期，行=指标） -->
+        <div id="panel-input" class="block">
+            <div class="card max-w-6xl mx-auto">
+                <h2 class="text-xl font-semibold mb-6 text-gray-800">
+                    <i class="fa fa-database mr-2 text-primary"></i>数据录入
+                </h2>
+                
+                <!-- 录入方式切换（修复点击） -->
+                <div class="flex border border-gray-200 rounded-md mb-6 overflow-hidden">
+                    <button id="subtab-table" class="input-tab-active px-6 py-2 flex-1" onclick="switchSubTab('table')">
+                        <i class="fa fa-table mr-2"></i>表格输入
+                    </button>
+                    <button id="subtab-upload" class="bg-gray-100 text-gray-600 px-6 py-2 flex-1" onclick="switchSubTab('upload')">
+                        <i class="fa fa-upload mr-2"></i>Excel导入
+                    </button>
+                </div>
+
+                <!-- 1.1 核心表格：列=日期（第一行无标题），行=指标（第一列是标题） -->
+                <div id="content-table" class="block space-y-6">
+                    <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                        <div>
+                            <h3 class="text-base font-medium text-gray-700 mb-2">表格格式说明</h3>
+                            <p class="text-sm text-gray-500">
+                                1. 结构：<span class="text-primary font-medium">列=日期，行=指标</span>（第一行填日期，第一列是指标名）；<br>
+                                2. WPS Excel复制数据后，点击表格任意单元格粘贴（Ctrl+V），自动匹配行列；<br>
+                                3. 点击率填小数（如0.08），其他指标填数字，日期格式：YYYY-MM-DD。
+                            </p>
+                        </div>
+                        <div class="flex gap-3">
+                            <button class="btn-secondary flex items-center" onclick="addDateColumn()">
+                                <i class="fa fa-plus mr-2"></i>添加日期列
+                            </button>
+                            <button class="btn-secondary flex items-center" onclick="clearTableData()">
+                                <i class="fa fa-trash-o mr-2"></i>清空数据
+                            </button>
+                            <button class="btn-primary flex items-center" onclick="saveTableData()">
+                                <i class="fa fa-save mr-2"></i>提交数据
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 产品品类选择（必填） -->
+                    <div class="mb-4">
+                        <label class="block text-sm font-medium text-gray-700 mb-1">
+                            产品品类 <span class="text-red-500">*</span>
+                        </label>
+                        <select id="table-category" class="w-full max-w-xs px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary/50">
+                            <option value="">请选择</option>
+                            <option value="化毛膏系列">化毛膏系列</option>
+                            <option value="营养膏系列">营养膏系列</option>
+                            <option value="鱼油系列">鱼油系列</option>
+                            <option value="RTG鱼油">RTG鱼油</option>
+                            <option value="鳀鱼油">鳀鱼油</option>
+                            <option value="专供160ml">专供160ml</option>
+                            <option value="磷虾鱼油">磷虾鱼油</option>
+                            <option value="8合1多维系列">8合1多维系列</option>
+                            <option value="关节系列">关节系列</option>
+                        </select>
+                    </div>
+
+                    <!-- 核心表格：列=日期，行=指标 -->
+                    <div class="overflow-x-auto border border-gray-200 rounded-md" id="paste-container">
+                        <table id="data-table" class="min-w-full border-collapse">
+                            <tbody id="table-body">
+                                <!-- 第一行：日期行（无标题） -->
+                                <tr class="bg-gray-50">
+                                    <td class="border border-gray-200 w-28 px-2 py-1 h-12"></td>
+                                    <td class="border border-gray-200 w-28 px-1 py-1 h-12"><input type="text" class="table-input" placeholder="2025-12-01" data-type="date"></td>
+                                    <td class="border border-gray-200 w-28 px-1 py-1 h-12"><input type="text" class="table-input" placeholder="2025-12-02" data-type="date"></td>
+                                    <td class="border border-gray-200 w-28 px-1 py-1 h-12"><input type="text" class="table-input" placeholder="2025-12-03" data-type="date"></td>
+                                </tr>
+                                <!-- 指标行：付费曝光 -->
+                                <tr class="hover:bg-gray-50">
+                                    <td class="border border-gray-200 px-2 py-1 h-12 font-medium text-center">付费曝光</td>
+                                    <td class="border border-gray-200 px-1 py-1 h-12"><input type="text" class="table-input" placeholder="10000" data-type="number"></td>
+                                    <td class="border border-gray-200 px-1 py-1 h-12"><input type="text" class="table-input" placeholder="12000" data-type="number"></td>
+                                    <td class="border border-gray-200 px-1 py-1 h-12"><input type="text" class="table-input" placeholder="11500" data-type="number"></td>
+                                </tr>
+                                <!-- 付费访客 -->
+                                <tr class="hover:bg-gray-50">
+                                    <td class="border border-gray-200 px-2 py-1 h-12 font-medium text-center">付费访客</td>
+                                    <td class="border border-gray-200 px-1 py-1 h-12"><input type="text" class="table-input" placeholder="500" data-type="number"></td>
+                                    <td class="border border-gray-200 px-1 py-1 h-12"><input type="text" class="table-input" placeholder="650" data-type="number"></td>
+                                    <td class="border border-gray-200 px-1 py-1 h-12"><input type="text" class="table-input" placeholder="620" data-type="number"></td>
+                                </tr>
+                                <!-- 点击率 -->
+                                <tr class="hover:bg-gray-50">
+                                    <td class="border border-gray-200 px-2 py-1 h-12 font-medium text-center">点击率</td>
+                                    <td class="border border-gray-200 px-1 py-1 h-12"><input type="text" class="table-input" placeholder="0.08" data-type="ctr"></td>
+                                    <td class="border border-gray-200 px-1 py-1 h-12"><input type="text" class="table-input" placeholder="0.054" data-type="ctr"></td>
+                                    <td class="border border-gray-200 px-1 py-1 h-12"><input type="text" class="table-input" placeholder="0.054" data-type="ctr"></td>
+                                </tr>
+                                <!-- 直接订单数 -->
+                                <tr class="hover:bg-gray-50">
+                                    <td class="border border-gray-200 px-2 py-1 h-12 font-medium text-center">直接订单数</td>
+                                    <td class="border border-gray-200 px-1 py-1 h-12"><input type="text" class="table-input" placeholder="50" data-type="number"></td>
+                                    <td class="border border-gray-200 px-1 py-1 h-12"><input type="text" class="table-input" placeholder="68" data-type="number"></td>
+                                    <td class="border border-gray-200 px-1 py-1 h-12"><input type="text" class="table-input" placeholder="65" data-type="number"></td>
+                                </tr>
+                                <!-- 直接成交金额 -->
+                                <tr class="hover:bg-gray-50">
+                                    <td class="border border-gray-200 px-2 py-1 h-12 font-medium text-center">直接成交金额</td>
+                                    <td class="border border-gray-200 px-1 py-1 h-12"><input type="text" class="table-input" placeholder="5000" data-type="number"></td>
+                                    <td class="border border-gray-200 px-1 py-1 h-12"><input type="text" class="table-input" placeholder="6800" data-type="number"></td>
+                                    <td class="border border-gray-200 px-1 py-1 h-12"><input type="text" class="table-input" placeholder="6500" data-type="number"></td>
+                                </tr>
+                                <!-- 客单价 -->
+                                <tr class="hover:bg-gray-50">
+                                    <td class="border border-gray-200 px-2 py-1 h-12 font-medium text-center">客单价</td>
+                                    <td class="border border-gray-200 px-1 py-1 h-12"><input type="text" class="table-input" placeholder="100" data-type="number"></td>
+                                    <td class="border border-gray-200 px-1 py-1 h-12"><input type="text" class="table-input" placeholder="100" data-type="number"></td>
+                                    <td class="border border-gray-200 px-1 py-1 h-12"><input type="text" class="table-input" placeholder="100" data-type="number"></td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <!-- 提交结果提示 -->
+                    <div id="submit-result" class="hidden mt-4 p-3 rounded-md text-sm"></div>
+                </div>
+
+                <!-- 1.2 Excel导入（精简） -->
+                <div id="content-upload" class="hidden space-y-6">
+                    <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
+                        <div>
+                            <h3 class="text-base font-medium text-gray-700">Excel导入</h3>
+                            <p class="text-sm text-gray-500 mt-1">模板结构：列=日期，行=指标（与表格一致）</p>
+                        </div>
+                        <button class="btn-secondary flex items-center" onclick="downloadTemplate()">
+                            <i class="fa fa-download mr-2"></i>下载模板
+                        </button>
+                    </div>
+
+                    <div class="mb-4">
+                        <label class="block text-sm font-medium text-gray-700 mb-1">统一产品品类</label>
+                        <select id="excel-category" class="w-full max-w-xs px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary/50">
+                            <option value="">请选择</option>
+                            <option value="化毛膏系列">化毛膏系列</option>
+                            <option value="营养膏系列">营养膏系列</option>
+                            <option value="鱼油系列">鱼油系列</option>
+                            <option value="RTG鱼油">RTG鱼油</option>
+                            <option value="鳀鱼油">鳀鱼油</option>
+                            <option value="专供160ml">专供160ml</option>
+                            <option value="磷虾鱼油">磷虾鱼油</option>
+                            <option value="8合1多维系列">8合1多维系列</option>
+                            <option value="关节系列">关节系列</option>
+                        </select>
+                    </div>
+
+                    <div class="border-2 border-dashed border-gray-300 rounded-md p-8 text-center hover:border-primary transition-colors">
+                        <i class="fa fa-file-excel-o text-5xl text-gray-400 mb-4"></i>
+                        <h3 class="text-lg font-medium text-gray-700 mb-2">上传Excel文件</h3>
+                        <p class="text-sm text-gray-500 mb-6">支持.xlsx/.xls格式，列=日期，行=指标</p>
+                        
+                        <div class="flex flex-col sm:flex-row items-center justify-center gap-4">
+                            <label class="btn-secondary cursor-pointer flex items-center">
+                                <i class="fa fa-folder-open mr-2"></i>选择文件
+                                <input type="file" id="excel-file" accept=".xlsx,.xls" class="hidden" onchange="handleExcelSelect(this)">
+                            </label>
+                            <span id="excel-file-name" class="text-sm text-gray-500">未选择文件</span>
+                        </div>
+                    </div>
+
+                    <div class="flex justify-end">
+                        <button class="btn-primary flex items-center" onclick="importExcel()">
+                            <i class="fa fa-upload mr-2"></i>开始导入
+                        </button>
+                    </div>
+
+                    <div id="import-result" class="hidden mt-4 p-3 rounded-md text-sm"></div>
+                </div>
+            </div>
+
+            <!-- 数据列表（精简） -->
+            <div class="mt-10 max-w-6xl mx-auto">
+                <div class="flex justify-between items-center mb-4">
+                    <h2 class="text-xl font-semibold text-gray-800 flex items-center">
+                        <i class="fa fa-list mr-2 text-primary"></i>已录入数据
+                    </h2>
+                    <div class="flex gap-3">
+                        <div class="relative">
+                            <input type="text" id="data-search" placeholder="搜索品类..." class="pl-10 pr-4 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-primary/50">
+                            <i class="fa fa-search absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"></i>
+                        </div>
+                        <button onclick="refreshData()" class="text-sm text-primary hover:text-primary/80 flex items-center">
+                            <i class="fa fa-refresh mr-1"></i>刷新
+                        </button>
+                        <button onclick="clearAllData()" class="text-sm text-red-500 hover:text-red-700 flex items-center">
+                            <i class="fa fa-trash-o mr-1"></i>清空所有
+                        </button>
+                    </div>
+                </div>
+                
+                <div class="overflow-x-auto bg-white rounded-lg shadow-md">
+                    <table class="min-w-full divide-y divide-gray-200">
+                        <thead class="bg-gray-50">
+                            <tr>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">品类</th>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">日期</th>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">指标</th>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">数值</th>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">操作</th>
+                            </tr>
+                        </thead>
+                        <tbody id="data-list-body" class="bg-white divide-y divide-gray-200">
+                            <tr>
+                                <td colspan="5" class="px-6 py-10 text-center text-gray-500">
+                                    <i class="fa fa-info-circle mr-2"></i>暂无数据，请先录入
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- 2. 趋势查看板块（修复功能） -->
+        <div id="panel-chart" class="hidden">
+            <div class="card max-w-6xl mx-auto">
+                <h2 class="text-xl font-semibold mb-6 text-gray-800">
+                    <i class="fa fa-area-chart mr-2 text-primary"></i>趋势分析
+                </h2>
+                
+                <!-- 筛选区域（修复交互） -->
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">产品品类</label>
+                        <select id="chart-product" class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary/50" onchange="renderChart()">
+                            <option value="">请选择</option>
+                            <option value="化毛膏系列">化毛膏系列</option>
+                            <option value="营养膏系列">营养膏系列</option>
+                            <option value="鱼油系列">鱼油系列</option>
+                            <option value="RTG鱼油">RTG鱼油</option>
+                            <option value="鳀鱼油">鳀鱼油</option>
+                            <option value="专供160ml">专供160ml</option>
+                            <option value="磷虾鱼油">磷虾鱼油</option>
+                            <option value="8合1多维系列">8合1多维系列</option>
+                            <option value="关节系列">关节系列</option>
+                        </select>
+                    </div>
+
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">数据指标</label>
+                        <select id="chart-index" class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary/50" onchange="renderChart()">
+                            <option value="">请选择</option>
+                            <option value="付费曝光">付费曝光</option>
+                            <option value="付费访客">付费访客</option>
+                            <option value="点击率">点击率</option>
+                            <option value="直接订单数">直接订单数</option>
+                            <option value="直接成交金额">直接成交金额</option>
+                            <option value="客单价">客单价</option>
+                        </select>
+                    </div>
+
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">查看月份</label>
+                        <input type="month" id="chart-month" class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary/50" onchange="renderChart()">
+                    </div>
+                </div>
+
+                <!-- 图表容器（修复渲染） -->
+                <div class="h-[400px] relative">
+                    <canvas id="trend-chart"></canvas>
+                    <div id="chart-empty" class="absolute inset-0 flex items-center justify-center text-gray-500">
+                        <div class="text-center">
+                            <i class="fa fa-bar-chart text-4xl mb-3 opacity-50"></i>
+                            <p>请选择筛选条件查看数据趋势</p>
+                            <p class="text-sm mt-2">若无数据，请先到【数据填写】板块录入</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 数据详情（修复显示） -->
+                <div id="chart-stats" class="mt-8 hidden">
+                    <div class="bg-gray-50 p-4 rounded-lg border border-gray-200">
+                        <h3 class="text-sm font-medium text-gray-700 mb-3">数据详情</h3>
+                        <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+                            <div class="bg-white p-3 rounded shadow-sm">
+                                <p class="text-xs text-gray-500">最新日期</p>
+                                <p id="stat-latest-date" class="text-lg font-semibold text-gray-800">-</p>
+                            </div>
+                            <div class="bg-white p-3 rounded shadow-sm">
+                                <p class="text-xs text-gray-500">最新数值</p>
+                                <p id="stat-latest-value" class="text-lg font-semibold text-gray-800">-</p>
+                            </div>
+                            <div class="bg-white p-3 rounded shadow-sm">
+                                <p class="text-xs text-gray-500">平均值</p>
+                                <p id="stat-avg" class="text-lg font-semibold text-gray-800">-</p>
+                            </div>
+                            <div class="bg-white p-3 rounded shadow-sm">
+                                <p class="text-xs text-gray-500">数据条数</p>
+                                <p id="stat-count" class="text-lg font-semibold text-gray-800">-</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- 页脚（精简） -->
+    <footer class="bg-white border-t border-gray-200 mt-16">
+        <div class="container mx-auto px-4 py-6 text-center text-gray-500 text-sm">
+            <p>© 2025 产品数据管理 | 数据存储于本地浏览器</p>
+        </div>
+    </footer>
+
+    <!-- 提示弹窗（精简） -->
+    <div id="toast" class="fixed top-20 right-4 px-6 py-3 rounded-lg shadow-lg transform translate-x-full transition-transform duration-300 flex items-center z-50">
+        <i id="toast-icon" class="mr-2"></i>
+        <span id="toast-text"></span>
+    </div>
+
+    <script>
+        // 核心常量（精简）
+        const DATA_KEY = 'productData';
+        const INDICATORS = ['付费曝光', '付费访客', '点击率', '直接订单数', '直接成交金额', '客单价'];
+        // ========== 新增/修改部分 start ==========
+        // 替换为你的Fly.io域名（请把下面的域名改成你实际的Fly.io域名）
+        const API_BASE_URL = 'https://product-data-api.fly.dev'; 
+        // ========== 新增/修改部分 end ==========
+        let chartInstance = null;
+
+        // 页面初始化（精简）
+        document.addEventListener('DOMContentLoaded', function() {
+            // 设置当前日期
+            document.getElementById('current-date').textContent = new Date().toLocaleDateString();
+            
+            // 初始化月份默认值
+            document.getElementById('chart-month').value = new Date().toISOString().slice(0, 7);
+            
+            // 初始化Excel粘贴功能
+            initExcelPaste();
+            
+            // 初始化图表
+            initChart();
+            
+            // 加载数据列表
+            loadDataList();
+            
+            // 绑定搜索事件
+            document.getElementById('data-search').addEventListener('input', e => loadDataList(e.target.value.trim()));
+        });
+
+        // 1. 标签页切换（修复）
+        function switchTab(tab) {
+            document.getElementById('panel-input').classList.add('hidden');
+            document.getElementById('panel-chart').classList.add('hidden');
+            document.getElementById('tab-input').classList.remove('tab-active');
+            document.getElementById('tab-chart').classList.remove('tab-active');
+            document.getElementById('tab-input').classList.add('text-gray-500');
+            document.getElementById('tab-chart').classList.add('text-gray-500');
+
+            document.getElementById(`panel-${tab}`).classList.remove('hidden');
+            document.getElementById(`tab-${tab}`).classList.add('tab-active');
+            document.getElementById(`tab-${tab}`).classList.remove('text-gray-500');
+            
+            // 切换到图表页刷新图表
+            if (tab === 'chart') renderChart();
+        }
+
+        function switchSubTab(subtab) {
+            document.getElementById('content-table').classList.add('hidden');
+            document.getElementById('content-upload').classList.add('hidden');
+            document.getElementById('subtab-table').classList.remove('input-tab-active');
+            document.getElementById('subtab-upload').classList.remove('input-tab-active');
+            document.getElementById('subtab-table').classList.add('bg-gray-100', 'text-gray-600');
+            document.getElementById('subtab-upload').classList.add('bg-gray-100', 'text-gray-600');
+
+            document.getElementById(`content-${subtab}`).classList.remove('hidden');
+            document.getElementById(`subtab-${subtab}`).classList.add('input-tab-active');
+            document.getElementById(`subtab-${subtab}`).classList.remove('bg-gray-100', 'text-gray-600');
+        }
+
+        // 2. 核心：WPS Excel粘贴功能（适配列=日期，行=指标）
+        function initExcelPaste() {
+            const container = document.getElementById('paste-container');
+            container.addEventListener('paste', function(e) {
+                e.preventDefault();
+                
+                try {
+                    // 获取剪贴板数据
+                    const clipboardData = e.clipboardData || window.clipboardData;
+                    const text = clipboardData.getData('text');
+                    if (!text) throw new Error('剪贴板无数据');
+
+                    // 解析Excel数据（按制表符分割列，换行分割行）
+                    const rows = text.split(/\r\n|\n|\r/)
+                        .filter(row => row.trim() !== '')
+                        .map(row => row.split('\t').map(col => col.trim()));
+
+                    // 获取表格结构
+                    const tableRows = document.querySelectorAll('#table-body tr');
+                    const activeCell = document.activeElement;
+                    let startRow = 0, startCol = 0;
+
+                    // 定位粘贴起始位置
+                    if (activeCell && activeCell.classList.contains('table-input')) {
+                        const cellRow = activeCell.closest('tr');
+                        startRow = Array.from(tableRows).indexOf(cellRow);
+                        startCol = Array.from(cellRow.querySelectorAll('td')).indexOf(activeCell.parentElement);
+                    }
+
+                    // 填充数据
+                    rows.forEach((rowData, rowIdx) => {
+                        const targetRow = tableRows[startRow + rowIdx];
+                        if (!targetRow) return;
+
+                        const cells = targetRow.querySelectorAll('.table-input');
+                        rowData.forEach((cellData, colIdx) => {
+                            const targetCell = cells[startCol + colIdx];
+                            if (targetCell) targetCell.value = cellData;
+                        });
+                    });
+
+                    showToast(`成功粘贴${rows.length}行数据`, 'success');
+                } catch (err) {
+                    showToast(`粘贴失败：${err.message}`, 'error');
+                }
+            });
+        }
+
+        // 3. 添加日期列（修复）
+        function addDateColumn() {
+            const tableRows = document.querySelectorAll('#table-body tr');
+            const nextDate = new Date();
+            nextDate.setDate(nextDate.getDate() + 1);
+            const dateStr = nextDate.toISOString().split('T')[0];
+
+            tableRows.forEach((row, rowIdx) => {
+                const newTd = document.createElement('td');
+                newTd.className = 'border border-gray-200 w-28 px-1 py-1 h-12';
+                
+                if (rowIdx === 0) {
+                    // 第一行：日期输入框
+                    newTd.innerHTML = `<input type="text" class="table-input" placeholder="${dateStr}" data-type="date">`;
+                } else {
+                    // 指标行：数值输入框
+                    const type = INDICATORS[rowIdx-1] === '点击率' ? 'ctr' : 'number';
+                    const placeholder = type === 'ctr' ? '0.08' : '数字';
+                    newTd.innerHTML = `<input type="text" class="table-input" placeholder="${placeholder}" data-type="${type}">`;
+                }
+                
+                row.appendChild(newTd);
+            });
+            
+            showToast('成功添加日期列', 'success');
+        }
+
+        // 4. 清空表格数据（修复）
+        function clearTableData() {
+            const inputs = document.querySelectorAll('#table-body .table-input');
+            inputs.forEach(input => input.value = '');
+            document.getElementById('submit-result').classList.add('hidden');
+            showToast('表格数据已清空', 'success');
+        }
+
+        // 5. 提交表格数据（修复核心逻辑）
+        function saveTableData() {
+            const category = document.getElementById('table-category').value;
+            if (!category) {
+                showToast('请选择产品品类', 'error');
+                return;
+            }
+
+            // 获取表格数据
+            const rows = document.querySelectorAll('#table-body tr');
+            const dateInputs = rows[0].querySelectorAll('.table-input'); // 第一行：日期
+            const resultEl = document.getElementById('submit-result');
+            
+            // 收集日期
+            const dates = [];
+            dateInputs.forEach(input => {
+                const date = input.value.trim();
+                if (date) dates.push(formatDate(date));
+            });
+
+            if (dates.length === 0) {
+                showToast('请至少填写一个日期', 'error');
+                return;
+            }
+
+            // 读取数据并验证
+            const dataList = loadData();
+            let success = 0, error = 0;
+            const errors = [];
+
+            // 遍历每个指标行
+            for (let i = 1; i < rows.length; i++) {
+                const indicator = INDICATORS[i-1];
+                const valueInputs = rows[i].querySelectorAll('.table-input');
+
+                // 遍历每个日期列
+                for (let j = 0; j < dates.length; j++) {
+                    const date = dates[j];
+                    const valueStr = valueInputs[j]?.value.trim() || '';
+                    
+                    if (!valueStr) continue;
+
+                    // 数值验证
+                    let value = parseFloat(valueStr);
+                    if (isNaN(value)) {
+                        errors.push(`【${indicator}】${date}：数值无效`);
+                        error++;
+                        continue;
+                    }
+
+                    // 点击率验证
+                    if (indicator === '点击率' && (value < 0 || value > 1)) {
+                        errors.push(`【点击率】${date}：需在0-1之间`);
+                        error++;
+                        continue;
+                    }
+
+                    // 生成唯一ID
+                    const id = `${category}-${indicator}-${date}`;
+                    const existingIdx = dataList.findIndex(item => item.id === id);
+
+                    // 处理重复数据
+                    if (existingIdx > -1) {
+                        if (confirm(`【${indicator}】${date}已存在，是否覆盖？`)) {
+                            dataList[existingIdx].value = value;
+                            dataList[existingIdx].updateTime = new Date().toISOString();
+                            success++;
+                        }
+                    } else {
+                        dataList.push({
+                            id, category, date, indicator, value,
+                            createTime: new Date().toISOString(),
+                            updateTime: new Date().toISOString()
+                        });
+                        success++;
+                    }
+                }
+            }
+
+            // 保存数据到本地 + 同步到Fly.io后端
+            localStorage.setItem(DATA_KEY, JSON.stringify(dataList));
+            
+            // 同步到后端（新增：仅添加，不修改原有逻辑）
+            fetch(`${API_BASE_URL}/product_data`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(dataList)
+            }).catch(err => console.log('后端同步失败（不影响本地功能）：', err));
+            
+            // 显示结果
+            if (success > 0) {
+                resultEl.className = 'mt-4 p-3 rounded-md text-sm bg-green-50 text-green-700';
+                resultEl.innerHTML = `
+                    <div class="flex items-center mb-2">
+                        <i class="fa fa-check-circle text-green-500 mr-2"></i>
+                        <span class="font-medium">提交成功</span>
+                    </div>
+                    <p>成功：${success}条 | 错误：${error}条</p>
+                `;
+                showToast(`提交成功，${success}条数据生效`, 'success');
+            } else {
+                resultEl.className = 'mt-4 p-3 rounded-md text-sm bg-red-50 text-red-700';
+                resultEl.innerHTML = `
+                    <div class="flex items-center mb-2">
+                        <i class="fa fa-times-circle text-red-500 mr-2"></i>
+                        <span class="font-medium">提交失败</span>
+                    </div>
+                    <p>无有效数据提交：${errors[0] || '请检查数据格式'}</p>
+                `;
+                showToast('提交失败，无有效数据', 'error');
+            }
+            resultEl.classList.remove('hidden');
+            
+            // 刷新数据列表和图表
+            loadDataList();
+            renderChart();
+        }
+
+        // 6. 数据加载/保存（精简）
+        function loadData() {
+            const str = localStorage.getItem(DATA_KEY);
+            return str ? JSON.parse(str) : [];
+        }
+
+        function loadDataList(filter = '') {
+            const data = loadData();
+            const tbody = document.getElementById('data-list-body');
+            
+            // 筛选数据
+            const filtered = filter 
+                ? data.filter(item => item.category.toLowerCase().includes(filter.toLowerCase()))
+                : data;
+
+            if (filtered.length === 0) {
+                tbody.innerHTML = `
+                    <tr>
+                        <td colspan="5" class="px-6 py-10 text-center text-gray-500">
+                            <i class="fa fa-info-circle mr-2"></i>暂无数据
+                        </td>
+                    </tr>
+                `;
+                return;
+            }
+
+            // 排序并渲染
+            const sorted = [...filtered].sort((a, b) => new Date(b.date) - new Date(a.date));
+            tbody.innerHTML = '';
+
+            sorted.forEach(item => {
+                let value = item.value;
+                // 格式化显示
+                if (item.indicator === '点击率') value = (value * 100).toFixed(1) + '%';
+                else if (['直接成交金额', '客单价'].includes(item.indicator)) value = '¥' + value.toFixed(2);
+                else value = value.toFixed(0);
+
+                const tr = document.createElement('tr');
+                tr.className = 'hover:bg-gray-50';
+                tr.innerHTML = `
+                    <td class="px-6 py-4 whitespace-nowrap">${item.category}</td>
+                    <td class="px-6 py-4 whitespace-nowrap">${item.date}</td>
+                    <td class="px-6 py-4 whitespace-nowrap">${item.indicator}</td>
+                    <td class="px-6 py-4 whitespace-nowrap font-medium">${value}</td>
+                    <td class="px-6 py-4 whitespace-nowrap">
+                        <button onclick="deleteData('${item.id}')" class="text-red-500 hover:text-red-700 text-sm">
+                            <i class="fa fa-trash-o mr-1"></i>删除
+                        </button>
+                    </td>
+                `;
+                tbody.appendChild(tr);
+            });
+        }
+
+        // 7. 删除/清空数据（修复）
+        function deleteData(id) {
+            if (confirm('确定删除？')) {
+                const data = loadData().filter(item => item.id !== id);
+                localStorage.setItem(DATA_KEY, JSON.stringify(data));
+                
+                // 同步删除到后端（新增：仅添加，不修改原有逻辑）
+                fetch(`${API_BASE_URL}/product_data/${id}`, {
+                    method: 'DELETE'
+                }).catch(err => console.log('后端删除同步失败（不影响本地功能）：', err));
+                
+                loadDataList();
+                renderChart();
+                showToast('数据已删除', 'success');
+            }
+        }
+
+        function clearAllData() {
+            if (confirm('确定清空所有数据？不可恢复！')) {
+                localStorage.removeItem(DATA_KEY);
+                
+                // 同步清空到后端（新增：仅添加，不修改原有逻辑）
+                fetch(`${API_BASE_URL}/product_data`, {
+                    method: 'DELETE'
+                }).catch(err => console.log('后端清空同步失败（不影响本地功能）：', err));
+                
+                loadDataList();
+                renderChart();
+                showToast('所有数据已清空', 'success');
+            }
+        }
+
+        function refreshData() {
+            // 从后端拉取最新数据（新增：仅添加，不修改原有逻辑）
+            fetch(`${API_BASE_URL}/product_data`)
+                .then(res => res.json())
+                .then(remoteData => {
+                    if (remoteData.length > 0) {
+                        localStorage.setItem(DATA_KEY, JSON.stringify(remoteData));
+                        loadDataList(document.getElementById('data-search').value.trim());
+                        showToast('已从后端同步最新数据', 'success');
+                    }
+                })
+                .catch(err => console.log('后端数据拉取失败（使用本地数据）：', err));
+            
+            loadDataList(document.getElementById('data-search').value.trim());
+            showToast('数据已刷新', 'success');
+        }
+
+        // 8. 图表功能（完全修复）
+        function initChart() {
+            const ctx = document.getElementById('trend-chart').getContext('2d');
+            chartInstance = new Chart(ctx, {
+                type: 'line',
+                data: { labels: [], datasets: [{ data: [], borderColor: '#165DFF', fill: true, tension: 0.3 }] },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        x: { grid: { display: false } },
+                        y: { beginAtZero: true }
+                    }
+                }
+            });
+        }
+
+        function renderChart() {
+            const product = document.getElementById('chart-product').value;
+            const indicator = document.getElementById('chart-index').value;
+            const month = document.getElementById('chart-month').value;
+            const emptyEl = document.getElementById('chart-empty');
+            const statsEl = document.getElementById('chart-stats');
+
+            // 验证筛选条件
+            if (!product || !indicator || !month) {
+                emptyEl.classList.remove('hidden');
+                statsEl.classList.add('hidden');
+                return;
+            }
+
+            // 筛选数据
+            const data = loadData().filter(item => 
+                item.category === product && 
+                item.indicator === indicator && 
+                item.date.startsWith(month)
+            );
+
+            if (data.length === 0) {
+                emptyEl.classList.remove('hidden');
+                statsEl.classList.add('hidden');
+                showToast('暂无该条件下的数据', 'info');
+                return;
+            }
+
+            // 排序并更新图表
+            const sorted = [...data].sort((a, b) => new Date(a.date) - new Date(b.date));
+            const labels = sorted.map(item => item.date.slice(8, 10) + '日');
+            const values = sorted.map(item => item.value);
+
+            chartInstance.data.labels = labels;
+            chartInstance.data.datasets[0].data = values;
+            chartInstance.data.datasets[0].label = `${product}${indicator}`;
+            chartInstance.update();
+
+            // 更新数据统计
+            emptyEl.classList.add('hidden');
+            statsEl.classList.remove('hidden');
+            
+            const latest = sorted[sorted.length - 1];
+            const avg = values.reduce((a, b) => a + b, 0) / values.length;
+            
+            // 格式化数值
+            let latestVal = latest.value;
+            let avgVal = avg;
+            if (indicator === '点击率') {
+                latestVal = (latestVal * 100).toFixed(1) + '%';
+                avgVal = (avgVal * 100).toFixed(1) + '%';
+            } else if (['直接成交金额', '客单价'].includes(indicator)) {
+                latestVal = '¥' + latestVal.toFixed(2);
+                avgVal = '¥' + avgVal.toFixed(2);
+            } else {
+                latestVal = latestVal.toFixed(0);
+                avgVal = avgVal.toFixed(0);
+            }
+
+            document.getElementById('stat-latest-date').textContent = latest.date;
+            document.getElementById('stat-latest-value').textContent = latestVal;
+            document.getElementById('stat-avg').textContent = avgVal;
+            document.getElementById('stat-count').textContent = sorted.length;
+        }
+
+        // 9. Excel导入/下载（精简修复）
+        let excelFile = null;
+        function handleExcelSelect(input) {
+            const file = input.files[0];
+            if (!file) {
+                document.getElementById('excel-file-name').textContent = '未选择文件';
+                excelFile = null;
+                return;
+            }
+            document.getElementById('excel-file-name').textContent = file.name;
+            
+            const reader = new FileReader();
+            reader.onload = e => {
+                try {
+                    excelFile = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+                    showToast('文件读取成功', 'success');
+                } catch (err) {
+                    showToast(`文件读取失败：${err.message}`, 'error');
+                    excelFile = null;
+                }
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        function importExcel() {
+            if (!excelFile) {
+                showToast('请先选择Excel文件', 'error');
+                return;
+            }
+
+            const category = document.getElementById('excel-category').value;
+            if (!category) {
+                showToast('请选择产品品类', 'error');
+                return;
+            }
+
+            const sheet = excelFile.Sheets[excelFile.SheetNames[0]];
+            const json = XLSX.utils.sheet_to_json(sheet, { header: 1 });
+            
+            if (json.length < 2) {
+                showToast('Excel无有效数据', 'error');
+                return;
+            }
+
+            // 解析数据
+            const dataList = loadData();
+            let success = 0, duplicate = 0, error = 0;
+
+            // 第一行是日期
+            const dates = json[0].slice(1).map(d => formatDate(d.toString().trim())).filter(d => d);
+            
+            // 遍历指标行
+            for (let i = 1; i < json.length && i <= INDICATORS.length; i++) {
+                const indicator = INDICATORS[i-1];
+                const values = json[i].slice(1);
+
+                // 遍历日期列
+                for (let j = 0; j < dates.length; j++) {
+                    const date = dates[j];
+                    const valueStr = values[j]?.toString().trim() || '';
+                    
+                    if (!valueStr || !date) continue;
+
+                    // 数值验证
+                    let value = parseFloat(valueStr);
+                    if (isNaN(value)) {
+                        error++;
+                        continue;
+                    }
+
+                    if (indicator === '点击率' && (value < 0 || value > 1)) {
+                        error++;
+                        continue;
+                    }
+
+                    // 处理重复
+                    const id = `${category}-${indicator}-${date}`;
+                    if (dataList.some(item => item.id === id)) {
+                        duplicate++;
+                        continue;
+                    }
+
+                    // 新增数据
+                    dataList.push({
+                        id, category, date, indicator, value,
+                        createTime: new Date().toISOString()
+                    });
+                    success++;
+                }
+            }
+
+            // 保存数据到本地 + 同步到Fly.io后端
+            localStorage.setItem(DATA_KEY, JSON.stringify(dataList));
+            
+            // 同步到后端（新增：仅添加，不修改原有逻辑）
+            fetch(`${API_BASE_URL}/product_data`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(dataList)
+            }).catch(err => console.log('Excel导入后端同步失败（不影响本地功能）：', err));
+            
+            // 显示结果
+            const resultEl = document.getElementById('import-result');
+            resultEl.classList.remove('hidden');
+            
+            if (success > 0) {
+                resultEl.className = 'mt-4 p-3 rounded-md text-sm bg-green-50 text-green-700';
+                resultEl.innerHTML = `
+                    <div class="flex items-center mb-2">
+                        <i class="fa fa-check-circle text-green-500 mr-2"></i>
+                        <span class="font-medium">导入成功</span>
+                    </div>
+                    <p>成功：${success}条 | 重复：${duplicate}条 | 错误：${error}条</p>
+                `;
+                showToast(`导入成功，${success}条数据生效`, 'success');
+            } else {
+                resultEl.className = 'mt-4 p-3 rounded-md text-sm bg-red-50 text-red-700';
+                resultEl.innerHTML = `
+                    <div class="flex items-center mb-2">
+                        <i class="fa fa-times-circle text-red-500 mr-2"></i>
+                        <span class="font-medium">导入失败</span>
+                    </div>
+                    <p>无有效数据导入，请检查Excel格式</p>
+                `;
+                showToast('导入失败，无有效数据', 'error');
+            }
+            
+            loadDataList();
+            renderChart();
+        }
+
+        function downloadTemplate() {
+            try {
+                const wb = XLSX.utils.book_new();
+                const date1 = new Date().toISOString().split('T')[0];
+                const date2 = new Date(Date.now() + 86400000).toISOString().split('T')[0];
+                const date3 = new Date(Date.now() + 172800000).toISOString().split('T')[0];
+
+                // 模板数据（列=日期，行=指标）
+                const data = [
+                    ['', date1, date2, date3],
+                    ['付费曝光', 10000, 12000, 11500],
+                    ['付费访客', 500, 650, 620],
+                    ['点击率', 0.08, 0.054, 0.054],
+                    ['直接订单数', 50, 68, 65],
+                    ['直接成交金额', 5000, 6800, 6500],
+                    ['客单价', 100, 100, 100]
+                ];
+
+                const ws = XLSX.utils.aoa_to_sheet(data);
+                XLSX.utils.book_append_sheet(wb, ws, '数据模板');
+                XLSX.writeFile(wb, '产品数据模板.xlsx');
+                
+                showToast('模板下载成功', 'success');
+            } catch (err) {
+                showToast(`模板下载失败：${err.message}`, 'error');
+            }
+        }
+
+        // 10. 辅助函数（精简）
+        function formatDate(dateStr) {
+            // 支持YYYY-MM-DD / YYYY/MM/DD格式
+            const regex = /^(\d{4})[-/](\d{2})[-/](\d{2})$/;
+            const match = dateStr.match(regex);
+            return match ? `${match[1]}-${match[2]}-${match[3]}` : null;
+        }
+
+        function showToast(message, type) {
+            const toast = document.getElementById('toast');
+            const icon = document.getElementById('toast-icon');
+            const text = document.getElementById('toast-text');
+
+            // 设置样式和内容
+            text.textContent = message;
+            if (type === 'success') {
+                toast.className = 'fixed top-20 right-4 px-6 py-3 rounded-lg shadow-lg flex items-center z-50 bg-green-50 text-green-700';
+                icon.className = 'fa fa-check-circle mr-2';
+            } else if (type === 'error') {
+                toast.className = 'fixed top-20 right-4 px-6 py-3 rounded-lg shadow-lg flex items-center z-50 bg-red-50 text-red-700';
+                icon.className = 'fa fa-times-circle mr-2';
+            } else if (type === 'info') {
+                toast.className = 'fixed top-20 right-4 px-6 py-3 rounded-lg shadow-lg flex items-center z-50 bg-blue-50 text-blue-700';
+                icon.className = 'fa fa-info-circle mr-2';
+            }
+
+            // 显示并自动隐藏
+            toast.classList.remove('translate-x-full');
+            setTimeout(() => {
+                toast.classList.add('translate-x-full');
+            }, 3000);
+        }
+    </script>
+</body>
+</html>
